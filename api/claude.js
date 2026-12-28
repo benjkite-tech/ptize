@@ -1,3 +1,5 @@
+import { lookup } from "node:dns/promises";
+
 // api/claude.js — Vercel serverless function (Node runtime)
 //
 // Holds your Anthropic Console key SERVER-SIDE so it never reaches the browser.
@@ -16,10 +18,35 @@
 //  • Per-IP rate limit (best-effort, in-memory — see note below)
 //  • max_tokens clamped server-side so a tampered client can't request huge outputs
 //  • model allow-list so only the models you intend can be called
-//  • only POST, only from your own origin in production
+//  • only POST, only from this site's own pages
 
 const RATE = { windowMs: 60_000, max: 12 };   // 12 AI calls per IP per minute
 const MAX_TOKENS_CEILING = 2200;               // hard clamp regardless of client ask
+const MAX_CHARS = 30000;
+
+// Only this tool's own pages may call this endpoint. A script can fake the header,
+// so this stops other websites, not a determined person. The limits below cap the cost.
+function sameSite(req) {
+  try { return new URL(req.headers.origin).host === req.headers.host; } catch { return false; }
+}
+// Only fetch ordinary public web pages: no private or internal addresses, including via redirects.
+async function isPublic(u) {
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return false;
+  if (u.port && u.port !== '80' && u.port !== '443') return false;
+  const found = await lookup(u.hostname.replace(/^\[|\]$/g, ''), { all: true });
+  return found.every(({ address }) =>
+    !/^(0\.|10\.|127\.|169\.254\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|::|f[cd]|fe[89ab])/i.test(address));
+}
+async function fetchPublic(url, opts) {
+  let u = new URL(url);
+  for (let i = 0; i < 4; i++) {
+    if (!(await isPublic(u))) throw new Error('blocked address');
+    const r = await fetch(u, { ...opts, redirect: 'manual' });
+    if (r.status < 300 || r.status >= 400 || !r.headers.get('location')) return r;
+    u = new URL(r.headers.get('location'), u);
+  }
+  throw new Error('too many redirects');
+}
 const hits = new Map();                        // ip -> [timestamps]
 
 function rateLimited(ip) {
@@ -32,14 +59,8 @@ function rateLimited(ip) {
 }
 
 export default async function handler(req, res) {
-  // CORS — lock to your own origins in production. '*' is fine while testing.
-  const allowOrigin = process.env.ALLOWED_ORIGIN || "*";
-  res.setHeader("Access-Control-Allow-Origin", allowOrigin);
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
-
-  if (req.method === "OPTIONS") return res.status(204).end();
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+  if (!sameSite(req)) return res.status(403).json({ error: "Not allowed" });
 
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) return res.status(500).json({ error: "Server not configured: missing ANTHROPIC_API_KEY" });
@@ -59,39 +80,39 @@ export default async function handler(req, res) {
     if (!Array.isArray(messages) || messages.length === 0) {
       return res.status(400).json({ error: "messages required" });
     }
+    // One plain-text question at a time, which is all the page ever sends.
+    if (messages.length !== 1 || typeof messages[0]?.content !== "string") {
+      return res.status(400).json({ error: "Bad request" });
+    }
+    if (messages[0].content.length > MAX_CHARS) {
+      return res.status(413).json({ error: "Request too long" });
+    }
+    const question = { role: "user", content: messages[0].content };
 
     // Optional: fetch the user's context website server-side and prepend its text.
-    // Guards: http(s) only, no private/internal hosts (SSRF), 5s timeout, hard size caps.
     if (context_url && typeof context_url === "string" && /^https?:\/\//i.test(context_url)) {
-      const blocked = /^(https?:\/\/)(localhost|127\.|0\.|10\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|169\.254\.|\[::1\]|.*\.internal\b)/i;
-      if (!blocked.test(context_url)) {
-        try {
-          const ctl = new AbortController();
-          const timer = setTimeout(() => ctl.abort(), 5000);
-          const page = await fetch(context_url, {
-            signal: ctl.signal,
-            redirect: "follow",
-            headers: { "user-agent": "Mozilla/5.0 (compatible; PtizeContextBot/1.0)" }
-          });
-          clearTimeout(timer);
-          if (page.ok) {
-            const raw = (await page.text()).slice(0, 300000);
-            const text = raw
-              .replace(/<script[\s\S]*?<\/script>/gi, " ")
-              .replace(/<style[\s\S]*?<\/style>/gi, " ")
-              .replace(/<[^>]+>/g, " ")
-              .replace(/&[a-z#0-9]+;/gi, " ")
-              .replace(/\s+/g, " ")
-              .trim()
-              .slice(0, 5000);
-            if (text && typeof messages[0].content === "string") {
-              messages[0].content =
-                "WEBSITE CONTEXT (fetched live from " + context_url + " — use it to tailor your response):\n" +
-                text + "\n\n---\n\n" + messages[0].content;
-            }
+      try {
+        const page = await fetchPublic(context_url, {
+          signal: AbortSignal.timeout(5000),
+          headers: { "user-agent": "Mozilla/5.0 (compatible; PtizeContextBot/1.0)" }
+        });
+        if (page.ok) {
+          const raw = (await page.text()).slice(0, 300000);
+          const text = raw
+            .replace(/<script[\s\S]*?<\/script>/gi, " ")
+            .replace(/<style[\s\S]*?<\/style>/gi, " ")
+            .replace(/<[^>]+>/g, " ")
+            .replace(/&[a-z#0-9]+;/gi, " ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 5000);
+          if (text) {
+            question.content =
+              "WEBSITE CONTEXT (fetched live from " + context_url + " — use it to tailor your response):\n" +
+              text + "\n\n---\n\n" + question.content;
           }
-        } catch { /* context fetch is best-effort; never block the AI call */ }
-      }
+        }
+      } catch { /* context fetch is best-effort; never block the AI call */ }
     }
 
     const allowed = (process.env.ALLOWED_MODELS || "claude-sonnet-4-6")
@@ -106,12 +127,12 @@ export default async function handler(req, res) {
         "x-api-key": key,
         "anthropic-version": "2023-06-01"
       },
-      body: JSON.stringify({ model: useModel, max_tokens: tokens, messages })
+      body: JSON.stringify({ model: useModel, max_tokens: tokens, messages: [question] })
     });
 
     const data = await upstream.json();
     return res.status(upstream.status).json(data);
   } catch (err) {
-    return res.status(500).json({ error: "Proxy error", detail: String(err).slice(0, 200) });
+    return res.status(500).json({ error: "Proxy error" });
   }
 }
