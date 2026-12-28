@@ -485,7 +485,7 @@ footer{margin-top:48px;border-top:2px solid var(--ink);padding:28px 0 36px}
   <div class="wrap">
     <p class="footer-theme">Ideas are cheap. Picking the right ones — and executing — is everything. Ptize just gets you to the decision, and the experiment, sooner.</p>
     <div class="foot-row">
-      <div class="label-mono">Ptize · prioritisation tool</div>
+      <div class="label-mono">Ptize · made by <a href="https://benkite.au/#tinkering" target="_blank" rel="noopener">Ben Kite</a></div>
       <div class="label-mono">D·F·V framework credit <a href="https://www.ideou.com" target="_blank" rel="noopener">IDEO U</a></div>
     </div>
   </div>
@@ -1142,7 +1142,7 @@ $("#csvBtn").addEventListener("click", () => {
   unscoredList.forEach(i => rows.push(["", i.title, i.note, i.by || "", i.d||"", i.f||"", i.v||"", "", "Unscored", state.reviews[i.id] || ""]));
   rows.push([]);
   rows.push(["Weights", "Desirable " + state.weights.d + "%", "Feasible " + state.weights.f + "%", "Viable " + state.weights.v + "%"]);
-  rows.push(["Exported from Ptize · by Yite Labs · D·F·V framework credit IDEO U", new Date().toISOString().slice(0,10)]);
+  rows.push(["Exported from Ptize · made by Ben Kite · D·F·V framework credit IDEO U", new Date().toISOString().slice(0,10)]);
   const csv = "\uFEFF" + rows.map(r => r.map(csvCell).join(",")).join("\r\n");
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([csv], {type: "text/csv;charset=utf-8"}));
