@@ -516,7 +516,7 @@ footer{margin-top:48px;border-top:2px solid var(--ink);padding:28px 0 36px}
 /* ---------------- state ---------------- */
 const LS_STATE = "ptize_state_v1";
 const LS_KEY = "ptize_api_key";
-const MODEL = "claude-sonnet-4-6";
+const MODEL = "claude-sonnet-5-6";
 // When deployed on Vercel with api/claude.js present, the proxy holds the key
 // server-side and visitors get AI with zero setup. Set to false to force BYO-key.
 const PROXY_ENABLED = true;
@@ -960,6 +960,13 @@ async function askClaude(prompt, maxTokens, model){
   // 2) Fallback: user's own key, called directly from the browser.
   const key = getKey();
   if(!key){ throw new Error("NO_KEY: AI is not configured."); }
+  // Same shape the server sends: room for Sonnet 5.6's thinking, and low effort.
+  const direct = {
+    model: payload.model,
+    max_tokens: payload.max_tokens + 1800,
+    messages: payload.messages,
+    output_config: {effort: "low"}
+  };
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     headers: {
@@ -968,7 +975,7 @@ async function askClaude(prompt, maxTokens, model){
       "anthropic-version": "2023-06-01",
       "anthropic-dangerous-direct-browser-access": "true"
     },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(direct)
   });
   if(!res.ok){
     const err = await res.text();
