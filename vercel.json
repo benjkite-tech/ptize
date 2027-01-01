@@ -27,11 +27,15 @@
   "rewrites": [
     {
       "source": "/tinkering/ptize",
-      "destination": "/index.html"
+      "destination": "/"
     },
     {
-      "source": "/tinkering/ptize/:path*",
-      "destination": "/:path*"
+      "source": "/tinkering/ptize/",
+      "destination": "/"
+    },
+    {
+      "source": "/tinkering/ptize/:path+",
+      "destination": "/:path+"
     }
   ]
 }
