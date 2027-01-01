@@ -26,8 +26,14 @@ const MAX_CHARS = 30000;
 
 // Only this tool's own pages may call this endpoint. A script can fake the header,
 // so this stops other websites, not a determined person. The limits below cap the cost.
+// benkite.co serves this tool under /tinkering by proxying to this deployment,
+// so pages there count as this tool's own pages too.
+const HOME_HOSTS = ['benkite.co', 'www.benkite.co'];
 function sameSite(req) {
-  try { return new URL(req.headers.origin).host === req.headers.host; } catch { return false; }
+  try {
+    const from = new URL(req.headers.origin).host;
+    return from === req.headers.host || HOME_HOSTS.includes(from);
+  } catch { return false; }
 }
 // Only fetch ordinary public web pages: no private or internal addresses, including via redirects.
 async function isPublic(u) {
