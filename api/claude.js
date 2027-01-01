@@ -11,7 +11,7 @@ import { lookup } from "node:dns/promises";
 // 1. Put this file at  api/claude.js  in your Vercel project.
 // 2. Vercel dashboard → Project → Settings → Environment Variables:
 //      ANTHROPIC_API_KEY = sk-ant-...   (your Console key)
-//      ALLOWED_MODELS    = claude-sonnet-4-6  (optional)
+//      ALLOWED_MODELS    = claude-sonnet-5-6  (optional)
 // 3. Redeploy. That's it.
 //
 // ── Guardrails in here (Console spend cap is still your hard backstop) ────────
@@ -22,6 +22,10 @@ import { lookup } from "node:dns/promises";
 
 const RATE = { windowMs: 60_000, max: 12 };   // 12 AI calls per IP per minute
 const MAX_TOKENS_CEILING = 2200;               // hard clamp regardless of client ask
+// Sonnet 5.6 always thinks a little before it answers, and that thinking counts
+// towards max_tokens. This room sits on top of the clamped ask so the answer
+// isn't cut short. Worst case per call is 2200 + 1800 = 4000 output tokens.
+const THINKING_ROOM = 1800;
 const MAX_CHARS = 30000;
 
 // Only this tool's own pages may call this endpoint. A script can fake the header,
@@ -121,19 +125,30 @@ export default async function handler(req, res) {
       } catch { /* context fetch is best-effort; never block the AI call */ }
     }
 
-    const allowed = (process.env.ALLOWED_MODELS || "claude-sonnet-4-6")
+    const allowed = (process.env.ALLOWED_MODELS || "claude-sonnet-5-6")
       .split(",").map(s => s.trim());
     const useModel = allowed.includes(model) ? model : allowed[0];
-    const tokens = Math.min(Number(max_tokens) || 1200, MAX_TOKENS_CEILING);
+    const tokens = Math.min(Number(max_tokens) || 1200, MAX_TOKENS_CEILING) + THINKING_ROOM;
+    // On Sonnet 5.6 and 5.5, if a safety check declines a request, Anthropic retries it
+    // on an earlier Sonnet inside the same call instead of returning nothing.
+    const sonnet5 = ["claude-sonnet-5-6", "claude-sonnet-5-5"].includes(useModel);
 
     const upstream = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
       headers: {
         "content-type": "application/json",
         "x-api-key": key,
-        "anthropic-version": "2023-06-01"
+        "anthropic-version": "2023-06-01",
+        ...(sonnet5 ? { "anthropic-beta": "server-side-fallback-2026-07-01" } : {})
       },
-      body: JSON.stringify({ model: useModel, max_tokens: tokens, messages: [question] })
+      body: JSON.stringify({
+        model: useModel,
+        max_tokens: tokens,
+        messages: [question],
+        // Low effort keeps replies quick. Sonnet 5.6 would default to medium.
+        output_config: { effort: "low" },
+        ...(sonnet5 ? { fallbacks: "default" } : {})
+      })
     });
 
     const data = await upstream.json();
