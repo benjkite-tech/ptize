@@ -1,0 +1,37 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    {
+      "source": "/",
+      "has": [
+        {
+          "type": "host",
+          "value": "ptize.vercel.app"
+        }
+      ],
+      "destination": "https://benkite.co/tinkering/ptize",
+      "permanent": false
+    },
+    {
+      "source": "/:path((?!tinkering/ptize(?:/|$)).*)",
+      "has": [
+        {
+          "type": "host",
+          "value": "ptize.vercel.app"
+        }
+      ],
+      "destination": "https://benkite.co/tinkering/ptize/:path",
+      "permanent": false
+    }
+  ],
+  "rewrites": [
+    {
+      "source": "/tinkering/ptize",
+      "destination": "/index.html"
+    },
+    {
+      "source": "/tinkering/ptize/:path*",
+      "destination": "/:path*"
+    }
+  ]
+}
